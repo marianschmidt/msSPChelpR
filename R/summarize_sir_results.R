@@ -486,12 +486,18 @@ summarize_sir_results <- function(sir_df,
       tidytable::distinct()
     
     #second, variables that are constant over t_site
+    site_col_b <- if(site_grouped == TRUE) "t_site_orig" else "t_site"
+
     sum_pre_tmp_b <- sir_df %>%
       tidytable::summarize(tidytable::across(
         .cols = c(pyar, n_base, ref_population_pyar),
         .fns =  ~ round(sum(.x, na.rm = TRUE), 2),
         .names = "group_{.col}"),
-        .by = !!grouping_vars_with_site) %>% 
+        .by = !!grouping_vars_with_site) %>%
+      tidytable::filter(
+        !is.na(.data[[site_col_b]]) | !any(!is.na(.data[[site_col_b]])),
+        .by = tidyselect::all_of(grouping_vars)
+      ) %>%
       tidytable::select(-tidyselect::any_of("t_site_orig")) %>%
       tidytable::distinct(tidyselect::all_of(c(grouping_vars, "group_pyar", "group_n_base", "group_ref_population_pyar")), .keep_all = TRUE)
     

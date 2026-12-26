@@ -251,6 +251,7 @@ sir_byfutime <- function(df,
   problems_not_empty_attr <- tidytable::tidytable()
   problems_missing_ref_strata_attr <- tidytable::tidytable()
   problems_missing_futime_attr <- tidytable::tidytable()
+  problems_missing_site_attr <- tidytable::tidytable()
   problems_missing_count_strata_attr <- tidytable::tidytable()
   problems_missing_fu_strata_attr <- tidytable::tidytable()
   problems_duplicate_ref_strata_attr <- tidytable::tidytable()
@@ -321,6 +322,14 @@ sir_byfutime <- function(df,
           " "
         ))
     }
+  }
+  
+  #CHK_missing_site: check whether all counted cases (count_var == 1) have site_var defined
+  problems_missing_site <- df %>%
+    tidytable::filter((!!count_var) == 1 & is.na(rlang::eval_tidy(!!site_var)))
+  
+  if (nrow(problems_missing_site) > 0) {
+    problems_missing_site_attr <- tidytable::bind_rows(problems_missing_site_attr, problems_missing_site)
   }
   
   #CHK4: check whether all required variables are defined and present in refrates_df
@@ -577,6 +586,16 @@ sir_byfutime <- function(df,
     df <- df %>%
       tidytable::mutate(Total_FU = 1)
   }
+
+  has_missing_site_in_fu <- df %>%
+    tidytable::filter(
+      (!!count_var) == 1 &
+        t_site == !!na_explicit &
+        !is.na(rlang::eval_tidy(!!futime_var)) &
+        (!!futime_var) >= !!futime_breaks[1] &
+        (!!futime_var) < !!futime_breaks[length(!!futime_breaks)]
+    ) %>%
+    nrow() > 0
   
   #set-up progess bar
   
@@ -934,9 +953,12 @@ sir_byfutime <- function(df,
       }
       
       
-      #filter empty rows for non-matched site from sircalc_count
+      #filter empty rows for non-matched site from sircalc_count when no counted cases in follow-up range have missing site
+      if(!has_missing_site_in_fu){
+        sircalc <- sircalc %>%
+          tidytable::filter(!(t_site == !!na_explicit & i_observed == 0))
+      }
       sircalc <- sircalc %>%
-        tidytable::filter(!(t_site == !!na_explicit & i_observed == 0)) %>%
         #remove all lines with 0 information (0 observed and 0 follow-up time)
         tidytable::filter(!(i_pyar == 0 & i_observed == 0))
       
@@ -948,7 +970,7 @@ sir_byfutime <- function(df,
         
         used_strata <- sircalc %>%
           tidytable::distinct(tidyselect::all_of(c("age", "sex", "region", "year", if(rs){"race"}, "t_site"))) %>%
-          tidytable::filter(!is.na(t_site))
+          tidytable::filter(!is.na(t_site) & t_site != !!na_explicit)
         
         missing_ref_strata <- used_strata %>%
           tidytable::anti_join(refrates_df, by = c("age", "sex", "region" , "year", if(rs){"race"}, "t_site"))
@@ -973,7 +995,10 @@ sir_byfutime <- function(df,
       
       sir_basic <- sir_or %>%
         tidytable::mutate(
-          i_expected = .data$i_pyar * .data$incidence_crude_rate / 100000
+          i_expected = tidytable::case(
+            t_site == !!na_explicit & is.na(incidence_crude_rate), 0,
+            default = .data$i_pyar * .data$incidence_crude_rate / 100000
+          )
         )
       
       rm(sir_or)
@@ -1139,6 +1164,13 @@ sir_byfutime <- function(df,
                       tidyselect::everything()) %>% 
     #remove race_var when race_var = NULL; but race is present in refrates
     tidytable::select(-tidyselect::any_of(c(if(!rs){"race"}))) %>%
+    #restore explicit NA sentinel in t_site back to NA_character_
+    tidytable::mutate(
+      t_site = tidytable::case(
+        t_site == !!na_explicit, NA_character_,
+        default = t_site
+      )
+    ) %>%
     #arrange
     tidytable::arrange(!!!final_sort_var_quo)
   
@@ -1218,6 +1250,18 @@ sir_byfutime <- function(df,
         ))
     }
     attr(sir_result, "problems_missing_futime") <- problems_missing_futime_attr
+  }
+  
+  if(nrow(problems_missing_site_attr) > 0){
+    if(!quiet){
+      rlang::warn(c(
+        "[WARN Site Missing] The variable for tumor site has missings for counted cases.",
+        "i" = paste0(nrow(problems_missing_site_attr), " counted rows in the data set have missing site_var."),
+        "!" = "Check attribute `problems_missing_site` of results to see which rows are affected.",
+        " "
+      ))
+    }
+    attr(sir_result, "problems_missing_site") <- problems_missing_site_attr
   }
   
   if(nrow(problems_missing_count_strata_attr) > 0){
